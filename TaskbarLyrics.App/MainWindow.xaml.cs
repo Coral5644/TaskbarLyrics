@@ -546,7 +546,13 @@ public partial class MainWindow : Window, IDisposable
             position => TaskObserver.Observe(_mediaPlaybackController.SeekToAsync(position, CancellationToken.None), "lyrics control panel seek"),
             _playerExtensions);
         panel.Hiding += OnControlPanelHiding;
+        panel.ExitRequested = () =>
+        {
+            if (System.Windows.Application.Current is App app)
+                app.Dispatcher.BeginInvoke(new Action(app.ExitApplication));
+        };
         panel.OpenPlayerSettings = _openPlayerSettings;
+        panel.ToggleTranslationRequested = _toggleTranslation;
         panel.ConfigurePlayerExtensions(_currentSettings);
         panel.Hidden += OnControlPanelHidden;
         panel.ConfigureMaterial(_currentSettings.EmbeddedPanelBrightness, _currentSettings.EmbeddedPanelTintOpacity, _currentSettings.EmbeddedPanelBlurAmount);

@@ -12,6 +12,35 @@ public partial class LyricsControlPanelWindow
     private MediaHotkeyBinding? _suppressedSyntheticBinding;
 
     internal Action<string>? OpenPlayerSettings { private get; set; }
+    internal Action? ExitRequested { private get; set; }
+    internal Action? ToggleTranslationRequested { private get; set; }
+    private bool? _displayedTranslation;
+
+    private void OnToggleTranslation(object sender, RoutedEventArgs e)
+    {
+        if (_disposed || IsOpening || IsClosing || ToggleTranslationRequested is not { } toggle) return;
+        e.Handled = true;
+        toggle();
+    }
+
+    private void PaintTranslation(bool enabled)
+    {
+        if (_displayedTranslation == enabled) return;
+        _displayedTranslation = enabled;
+        TranslationButton.Tag = enabled ? "accent" : null;
+        var action = Text.T(enabled ? "UI_DisableLyricTranslation" : "UI_EnableLyricTranslation");
+        TranslationButton.ToolTip = action;
+        AutomationProperties.SetName(TranslationButton, action);
+    }
+
+    private void OnExitLyrics(object sender, RoutedEventArgs e)
+    {
+        if (_disposed || IsOpening || IsClosing || ExitRequested is not { } exit) return;
+        e.Handled = true;
+        ExitRequested = null;
+        HidePanel(immediate: true);
+        exit();
+    }
 
     private void OnOpenPlayerSettings(object sender, RoutedEventArgs e)
     {
@@ -27,11 +56,17 @@ public partial class LyricsControlPanelWindow
     {
         var state = _extensions.State;
         PlayerExtensionPanelRenderer.ApplyVisibility(state, OpenPlayerButton, PlaybackOrderButton, FavoriteStatus);
-        var visibility = state.IsVisible ? Visibility.Visible : Visibility.Collapsed;
-        if (PlayerExtensions.Visibility != visibility)
+        // Translation and Exit belong to the lyrics app. Keep both available
+        // even without a player, and always park Exit in the lower-right cell.
+        OpenPlayerSettingsButton.Visibility = state.IsVisible ? Visibility.Visible : Visibility.Collapsed;
+        var count = PlayerActionGrid.Children.OfType<System.Windows.Controls.Button>()
+            .Count(button => button.Visibility == Visibility.Visible);
+        var rows = (count + 1) / 2;
+        PlayerActionGrid.FirstColumn = count % 2;
+        if (PlayerActionGrid.Rows != rows)
         {
-            PlayerExtensions.Visibility = visibility;
-            Width = Surface.Width + (state.IsVisible ? PlayerExtensions.Width + PlayerExtensions.Margin.Left : 0);
+            PlayerActionGrid.Rows = rows;
+            PlayerExtensions.Height = rows * 38 + PlayerExtensions.Padding.Top + PlayerExtensions.Padding.Bottom;
             if (CanInteract) UpdateOpenPlacement();
         }
 

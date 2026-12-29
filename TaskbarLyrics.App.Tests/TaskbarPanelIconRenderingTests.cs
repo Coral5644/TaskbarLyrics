@@ -11,6 +11,69 @@ namespace TaskbarLyrics.App.Tests;
 
 public sealed partial class FloatingPanelInputTests
 {
+    [Theory]
+    [InlineData("Netease", 1.0)]
+    [InlineData("Netease", 1.5)]
+    [InlineData("QQMusic", 1.25)]
+    [InlineData("QQMusic", 2.0)]
+    public void TaskbarActionGridRendersAtDesktopScale(string source, double scale)
+    {
+        RunSta(() =>
+        {
+            var actions = new StubExtensionActions { Status = FavoriteStatus.Liked };
+            var adapter = new TestExtensionAdapter(actions, sourceApp: source,
+                settingsSourceId: AppCompositionRoot.BuiltInPlayerExtensions.Find(source)!.SettingsSourceId);
+            var controller = new PlayerExtensionController(new PlayerExtensionRegistry([adapter]));
+            using var panel = new LyricsControlPanelWindow(_ => { }, _ => { }, controller);
+            panel.ConfigurePlayerExtensions(new AppSettings { ShowPlayerExtensions = true });
+            var track = ExtensionTrack(source) with { Title = "示例歌曲", Artist = "示例歌手" };
+            panel.UpdateTrack(track, true, null, null, false, PlayerSourceBadgeResolver.Resolve(source, new AppSettings()));
+            panel.UpdatePlayerExtensions(ExtensionContext(track, PlaybackOrder.RepeatList, true, true));
+            controller.SetVisible(true);
+            panel.SeekSlider.IsEnabled = true;
+            panel.SeekSlider.Value = 500;
+            panel.ElapsedText.Text = "1:30";
+            panel.DurationText.Text = "3:00";
+            panel.VisualRoot.Opacity = 1;
+            var backdrop = new SolidColorBrush(NativeWindowTheme.IsLight ? Color.FromRgb(246, 246, 246) : Color.FromRgb(43, 43, 43));
+            panel.Surface.Background = panel.PlayerExtensions.Background = backdrop;
+            var size = new System.Windows.Size(panel.Width, panel.Height);
+            panel.VisualRoot.Measure(size);
+            panel.VisualRoot.Arrange(new Rect(size));
+            panel.VisualRoot.UpdateLayout();
+            Assert.Equal(3, panel.PlayerActionGrid.Rows);
+            Assert.Equal(2, panel.PlayerActionGrid.Columns);
+            Assert.Equal(6, panel.PlayerActionGrid.Children.Count);
+            var bitmap = new RenderTargetBitmap((int)(size.Width * scale), (int)(size.Height * scale),
+                scale * 96, scale * 96, PixelFormats.Pbgra32);
+            bitmap.Render(panel.VisualRoot);
+            var pixels = ReadIconPixels(bitmap);
+            foreach (var button in new[] { panel.OpenPlayerButton, panel.FavoriteStatus, panel.PlaybackOrderButton,
+                panel.TranslationButton, panel.OpenPlayerSettingsButton, panel.ExitLyricsButton })
+            {
+                Assert.Equal(Visibility.Visible, button.Visibility);
+                Assert.Equal(34, button.ActualWidth);
+                Assert.Equal(34, button.ActualHeight);
+                var origin = button.TranslatePoint(new System.Windows.Point(), panel.VisualRoot);
+                var ink = 0;
+                for (var y = (int)(origin.Y * scale); y < (int)((origin.Y + button.ActualHeight) * scale); y++)
+                for (var x = (int)(origin.X * scale); x < (int)((origin.X + button.ActualWidth) * scale); x++)
+                {
+                    var offset = 4 * (y * bitmap.PixelWidth + x);
+                    if (Math.Abs(pixels[offset + 2] - backdrop.Color.R) > 24) ink++;
+                }
+                Assert.True(ink > 10, $"No visible glyph on {button.Name} at {scale}.");
+            }
+            if (Environment.GetEnvironmentVariable("TASKBARLYRICS_PANEL_PREVIEW_DIR") is { Length: > 0 } folder)
+            {
+                var png = new PngBitmapEncoder();
+                png.Frames.Add(BitmapFrame.Create(bitmap));
+                using var output = System.IO.File.Create(System.IO.Path.Combine(folder, $"{source}-{scale * 100:0}.png"));
+                png.Save(output);
+            }
+        });
+    }
+
     [Fact]
     public void TaskbarPlayerExtensionsShareOneToggleAndOnlyAppearForRegisteredPlayers()
     {
@@ -25,7 +88,10 @@ public sealed partial class FloatingPanelInputTests
 
             panel.ConfigurePlayerExtensions(new AppSettings { ShowPlayerExtensions = false });
             panel.UpdateTrack(track, true, null, null, false, default);
-            Assert.Equal(Visibility.Collapsed, actions.Visibility);
+            Assert.Equal(1, panel.PlayerActionGrid.Rows);
+            Assert.Equal(Visibility.Visible, panel.TranslationButton.Visibility);
+            Assert.Equal(Visibility.Visible, panel.ExitLyricsButton.Visibility);
+            Assert.Equal(48, actions.Height);
             var originalWidth = panel.Width;
             var root = (FrameworkElement)panel.FindName("VisualRoot");
             var main = (FrameworkElement)panel.FindName("Surface");
@@ -36,34 +102,79 @@ public sealed partial class FloatingPanelInputTests
             panel.ConfigurePlayerExtensions(new AppSettings { ShowPlayerExtensions = true });
             panel.UpdateTrack(track, true, null, null, false, default);
             Assert.Equal(Visibility.Visible, actions.Visibility);
+            Assert.Equal(3, panel.PlayerActionGrid.Rows);
+            Assert.Equal(124, actions.Height);
             Layout();
-            Assert.Equal(originalWidth, main.ActualWidth);
+            Assert.Equal(360, main.ActualWidth);
+            Assert.Equal(456, panel.Width);
+            Assert.Equal(88, actions.ActualWidth);
             Assert.Equal(originalSeekWidth, seek.ActualWidth);
             Assert.Equal(main.ActualHeight, actions.ActualHeight);
             Assert.Equal(8, actions.TranslatePoint(new System.Windows.Point(), root).X - main.ActualWidth);
             var firstAction = (Button)panel.FindName("OpenPlayerButton");
             var lastAction = (Button)panel.FindName("PlaybackOrderButton");
             var settingsButton = (Button)panel.FindName("OpenPlayerSettingsButton");
-            var top = firstAction.TranslatePoint(new System.Windows.Point(), actions).Y;
-            var bottom = lastAction.TranslatePoint(new System.Windows.Point(0, lastAction.ActualHeight), actions).Y;
-            Assert.Equal(6, top);
-            Assert.Equal(28, firstAction.ActualHeight);
-            Assert.Equal(28, lastAction.ActualHeight);
-            Assert.Equal(28, settingsButton.ActualHeight);
-            var settingsTop = settingsButton.TranslatePoint(new System.Windows.Point(), actions).Y;
-            Assert.True(settingsTop >= bottom);
-            Assert.Equal(6, actions.ActualHeight - settingsTop - settingsButton.ActualHeight);
+            var first = Bounds(firstAction);
+            var favorite = Bounds(panel.FavoriteStatus);
+            var order = Bounds(lastAction);
+            var translation = Bounds(panel.TranslationButton);
+            var settings = Bounds(settingsButton);
+            var exit = Bounds(panel.ExitLyricsButton);
+            Assert.Equal(first.Y, favorite.Y);
+            Assert.Equal(order.Y, translation.Y);
+            Assert.Equal(settings.Y, exit.Y);
+            Assert.Equal(first.X, order.X);
+            Assert.Equal(order.X, settings.X);
+            Assert.Equal(favorite.X, translation.X);
+            Assert.Equal(translation.X, exit.X);
+            Assert.True(favorite.Left - first.Right >= 4);
+            Assert.True(order.Top - first.Bottom >= 4);
+            Assert.Equal(order.Top - first.Top, settings.Top - order.Top, precision: 6);
+            Assert.Equal(order.Top - first.Top, favorite.Left - first.Left, precision: 6);
+            foreach (var bounds in new[] { first, favorite, order, translation, settings, exit })
+                Assert.Equal(new System.Windows.Size(34, 34), bounds.Size);
+            Assert.True(exit.Bottom <= actions.ActualHeight - 6);
+            Rect Bounds(Button button) => new(button.TranslatePoint(new System.Windows.Point(), actions), button.RenderSize);
 
             panel.UpdatePlayerExtensions(ExtensionContext(track with { SourceApp = "Spotify" }));
-            Assert.Equal(Visibility.Collapsed, actions.Visibility);
+            Assert.Equal(1, panel.PlayerActionGrid.Rows);
+            Assert.Equal(Visibility.Visible, panel.TranslationButton.Visibility);
+            Assert.Equal(Visibility.Visible, panel.ExitLyricsButton.Visibility);
             Assert.Equal(originalWidth, panel.Width);
 
             void Layout()
             {
                 var size = new System.Windows.Size(panel.Width, panel.Height);
+                // The detached test visual now keeps a fixed width between states.
+                // Flush the child layout pass that the live WPF dispatcher schedules.
+                root.InvalidateMeasure();
                 root.Measure(size);
                 root.Arrange(new Rect(size));
+                root.UpdateLayout();
             }
+        });
+    }
+
+    [Fact]
+    public void TaskbarActionGridRendersExitOnRightWhenOneControlIsHidden()
+    {
+        RunSta(() =>
+        {
+            using var panel = CreateExtensionPanel();
+            panel.ConfigurePlayerExtensions(new AppSettings { ShowPlayerExtensions = true, NeteaseOpenPlayerEnabled = false });
+            panel.UpdatePlayerExtensions(ExtensionContext(ExtensionTrack()));
+            var size = new System.Windows.Size(panel.Width, panel.Height);
+            panel.VisualRoot.Measure(size);
+            panel.VisualRoot.Arrange(new Rect(size));
+            panel.VisualRoot.UpdateLayout();
+            var exit = panel.ExitLyricsButton.TranslatePoint(default, panel.PlayerExtensions);
+            var settings = panel.OpenPlayerSettingsButton.TranslatePoint(default, panel.PlayerExtensions);
+            Assert.Equal(3, panel.PlayerActionGrid.Rows);
+            Assert.Equal(1, panel.PlayerActionGrid.FirstColumn);
+            Assert.Equal(Visibility.Collapsed, panel.OpenPlayerButton.Visibility);
+            Assert.Equal(settings.Y, exit.Y, precision: 6);
+            Assert.True(exit.X > settings.X);
+            Assert.True(exit.Y + panel.ExitLyricsButton.ActualHeight <= panel.PlayerExtensions.ActualHeight);
         });
     }
 
@@ -740,7 +851,7 @@ public sealed partial class FloatingPanelInputTests
     }
 
     [Fact]
-    public void NetEaseActionsCanBeHiddenIndependentlyAndAllOffCollapsesTheRail()
+    public void NetEaseActionsCanBeHiddenIndependentlyAndAllOffKeepsTranslationAndExit()
     {
         RunSta(() =>
         {
@@ -752,10 +863,15 @@ public sealed partial class FloatingPanelInputTests
             Assert.Equal(Visibility.Visible, ((Button)panel.FindName("FavoriteStatus")).Visibility);
             Assert.Equal(Visibility.Collapsed, ((Button)panel.FindName("OpenPlayerButton")).Visibility);
             Assert.Equal(Visibility.Collapsed, ((Button)panel.FindName("PlaybackOrderButton")).Visibility);
+            Assert.Equal(2, panel.PlayerActionGrid.Rows);
+            Assert.Equal(86, panel.PlayerExtensions.Height);
 
             settings.NeteaseFavoriteShortcutEnabled = false;
             panel.ConfigurePlayerExtensions(settings);
-            Assert.Equal(Visibility.Collapsed, ((FrameworkElement)panel.FindName("PlayerExtensions")).Visibility);
+            Assert.Equal(1, panel.PlayerActionGrid.Rows);
+            Assert.Equal(48, panel.PlayerExtensions.Height);
+            Assert.Equal(Visibility.Visible, panel.TranslationButton.Visibility);
+            Assert.Equal(Visibility.Visible, panel.ExitLyricsButton.Visibility);
 
             settings.NeteaseOpenPlayerEnabled = true;
             panel.ConfigurePlayerExtensions(settings);
