@@ -1,3 +1,17 @@
+# TaskbarLyrics 任务栏播放队列定制版
+
+基于 [ANYNC/TaskbarLyrics](https://github.com/ANYNC/TaskbarLyrics) v1.7.8。此分支增加了网易云音乐和 QQ 音乐的播放列表、搜索、后台切歌以及两列播控按钮。网易云可通过可选插件移除当前队列中的单曲。QQ 音乐支持相邻切歌，暂不支持后台移除。
+
+[播放队列使用说明与插件安装](docs/播放队列.md) · [从源码启动](#从源码启动)
+
+![任务栏播放面板与队列，使用示例数据](docs/images/taskbar-playback-queue.png)
+
+在 Windows 11 水平任务栏上，打开任务栏嵌入和自动避让后，歌词会优先使用左侧天气区域。关闭「无播放时自动隐藏」可在暂停时保留歌词。面板右下角的 × 会退出歌词程序并恢复天气。
+
+以下保留上游项目介绍。下载徽章和安装包指向上游发布版，体验本分支的功能请使用源码构建。构建设置界面还需 Node.js 和 npm。
+
+---
+
 <p align="center">
   <img src="docs/images/promo/taskbarlyrics-dual-mode-showcase.png" alt="TaskbarLyrics — 播放控制与任务栏歌词效果展示" width="100%">
 </p>
@@ -68,7 +82,7 @@ Apple Music、汽水音乐和 foobar2000 已内置在“播放源”卡片中，
 准备好 Git、.NET 10 SDK 和 Windows 11 SDK 10.0.22621，在 Windows x64 环境中打开 PowerShell，执行：
 
 ```powershell
-git clone https://github.com/ANYNC/TaskbarLyrics.git
+git clone --branch custom-v1.7.8 https://github.com/Coral5644/TaskbarLyrics.git
 cd TaskbarLyrics
 dotnet restore
 dotnet run --project TaskbarLyrics.App
