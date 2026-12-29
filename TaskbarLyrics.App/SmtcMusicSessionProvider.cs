@@ -720,6 +720,13 @@ public sealed partial class SmtcMusicSessionProvider : IMusicSessionProvider, IM
                 }
             }
 
+            // Both apps may expose a title when idle. Keep the last selected
+            // session when pausing; a genuinely playing session always wins above.
+            var last = _activeSessionCache.FindIn(sessions);
+            if (last is not null && CanUseSource(last.SourceAppUserModelId) &&
+                IsSupportedSource(ResolveSource(last.SourceAppUserModelId)))
+                return last;
+
             var supportedAny = sessions
                 .Select(candidate => new
                 {
@@ -729,7 +736,9 @@ public sealed partial class SmtcMusicSessionProvider : IMusicSessionProvider, IM
                 .Where(x =>
                     CanUseSource(x.Session.SourceAppUserModelId) &&
                     IsSupportedSource(x.Source))
-                .OrderBy(x => GetRecognitionPriority(x.Source))
+                .OrderByDescending(x => x.Session.GetPlaybackInfo()?.PlaybackStatus ==
+                    GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused)
+                .ThenBy(x => GetRecognitionPriority(x.Source))
                 .FirstOrDefault();
             if (supportedAny is not null)
             {
