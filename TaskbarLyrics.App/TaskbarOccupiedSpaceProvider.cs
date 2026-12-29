@@ -167,7 +167,7 @@ internal sealed class TaskbarOccupiedSpaceProvider : IDisposable
         pixelsPerDip = double.IsFinite(pixelsPerDip) && pixelsPerDip > 0 ? pixelsPerDip : 1;
         return physicalBounds.Select(interval => new TaskbarInterval(
             (interval.Start - taskbarOrigin) / pixelsPerDip,
-            (interval.End - taskbarOrigin) / pixelsPerDip)).ToArray();
+            (interval.End - taskbarOrigin) / pixelsPerDip) { IsWidgets = interval.IsWidgets }).ToArray();
     }
 
     private void Refresh(Request request, long started, long generation, long changeVersion, CancellationToken token)
@@ -247,8 +247,8 @@ internal sealed class TaskbarOccupiedSpaceProvider : IDisposable
         var merged = new List<TaskbarInterval>();
         foreach (var interval in previous.Concat(current).OrderBy(item => item.Start).ThenBy(item => item.End))
         {
-            if (merged.Count > 0 && interval.Start <= merged[^1].End)
-                merged[^1] = new TaskbarInterval(merged[^1].Start, Math.Max(merged[^1].End, interval.End));
+            if (merged.Count > 0 && interval.Start <= merged[^1].End && interval.IsWidgets == merged[^1].IsWidgets)
+                merged[^1] = merged[^1] with { End = Math.Max(merged[^1].End, interval.End) };
             else merged.Add(interval);
         }
         return merged.ToArray();

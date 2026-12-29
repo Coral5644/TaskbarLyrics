@@ -8,6 +8,8 @@ namespace TaskbarLyrics.App;
 internal static class NativeTaskbarAutomation
 {
     private const int BoundingRectangleProperty = 30001;
+    private const int AutomationIdProperty = 30011;
+    private const int ClassNameProperty = 30012;
     private const int ProcessIdProperty = 30002;
     private const int ControlTypeProperty = 30003;
     private const int IsOffscreenProperty = 30022;
@@ -38,6 +40,8 @@ internal static class NativeTaskbarAutomation
         var hosts = references.Own(root.FindAll(Children, explorerOnly));
         var cache = references.Own(automation.CreateCacheRequest());
         cache.AddProperty(BoundingRectangleProperty);
+        cache.AddProperty(AutomationIdProperty);
+        cache.AddProperty(ClassNameProperty);
         cache.SetTreeScope(1); // TreeScope_Element
         cache.SetAutomationElementMode(0); // AutomationElementMode_None: rectangles only
         var occupied = new HashSet<TaskbarInterval>();
@@ -47,14 +51,14 @@ internal static class NativeTaskbarAutomation
             var host = references.Own(hosts.GetElement(hostIndex));
             if (host.GetCurrentPropertyValue(ControlTypeProperty) is int controlType &&
                 InteractiveTypes.Contains(controlType) && host.GetCurrentPropertyValue(IsOffscreenProperty) is false)
-                Add(host.GetCurrentPropertyValue(BoundingRectangleProperty));
+                Add(host.GetCurrentPropertyValue(BoundingRectangleProperty), host, false);
 
             var controls = references.Own(host.FindAllBuildCache(Descendants, controlsCondition, cache));
             for (var index = 0; index < controls.GetLength(); index++)
             {
                 token.ThrowIfCancellationRequested();
                 var control = references.Own(controls.GetElement(index));
-                Add(control.GetCachedPropertyValue(BoundingRectangleProperty));
+                Add(control.GetCachedPropertyValue(BoundingRectangleProperty), control, true);
             }
         }
 
@@ -64,16 +68,28 @@ internal static class NativeTaskbarAutomation
         INativeAutomationCondition Property(int id, object value) =>
             references.Own(automation.CreatePropertyCondition(id, value));
 
-        void Add(object value)
+        void Add(object value, INativeAutomationElement element, bool cached)
         {
             if (value is not double[] { Length: 4 } coordinates ||
                 coordinates.Any(number => !double.IsFinite(number)) || coordinates[2] <= 0 || coordinates[3] <= 0)
                 return;
             var rect = new Rect(coordinates[0], coordinates[1], coordinates[2], coordinates[3]);
-            if (rect.IntersectsWith(taskbarBounds))
-                occupied.Add(taskbarBounds.Height > taskbarBounds.Width
-                    ? new TaskbarInterval(rect.Top, rect.Bottom)
-                    : new TaskbarInterval(rect.Left, rect.Right));
+            if (!rect.IntersectsWith(taskbarBounds)) return;
+            var vertical = taskbarBounds.Height > taskbarBounds.Width;
+            var widgets = false;
+            if (!vertical && rect.Left - taskbarBounds.Left < taskbarBounds.Height)
+            {
+                string? Read(int key) => (cached ? element.GetCachedPropertyValue(key)
+                    : element.GetCurrentPropertyValue(key)) as string;
+                var automationId = Read(AutomationIdProperty);
+                var className = Read(ClassNameProperty);
+                widgets = WeatherSlotLayout.IsWidgetButton(automationId, className);
+                if (LyricsDisplayDiagnostics.Enabled)
+                    TaskbarLyrics.Core.Utilities.Log.Diagnostic("WIDGET_BOUNDS",
+                        $"AutomationId={automationId} Class={className} Left={rect.Left} Right={rect.Right} Widget={widgets}");
+            }
+            occupied.Add(vertical ? new TaskbarInterval(rect.Top, rect.Bottom)
+                : new TaskbarInterval(rect.Left, rect.Right) { IsWidgets = widgets });
         }
     }
 

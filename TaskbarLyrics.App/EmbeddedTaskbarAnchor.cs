@@ -474,6 +474,10 @@ internal sealed class EmbeddedTaskbarAnchor : IDisposable
         var taskbarHeight = visibleRect.Height / pixelsPerDip;
         var taskbar = new TaskbarBounds(0, 0, taskbarWidth, taskbarHeight);
         var (width, height, clientLeft, clientTop) = EmbeddedTaskbarPosition.Calculate(settings, taskbar, pixelsPerDip);
+        var main = window as MainWindow;
+        var weatherMode = main is not null && IsWindows11() && !taskbar.IsVertical &&
+            settings.TaskbarAvoidanceEnabled && !settings.UseFloatingWindow;
+        if (!weatherMode) main?.SetWeatherSlot(false, false);
         if (settings.TaskbarAvoidanceEnabled)
         {
             // Query Explorer's taskbar tree, but fit the lyrics inside its visible embedding region.
@@ -482,7 +486,26 @@ internal sealed class EmbeddedTaskbarAnchor : IDisposable
                 visibleRect.Width, visibleRect.Height));
             var logical = occupied is null ? null : TaskbarOccupiedSpaceProvider.ToLogicalBounds(
                 occupied, taskbar.IsVertical ? visibleRect.Top : visibleRect.Left, pixelsPerDip);
-            if (logical is not null && TaskbarFreeSpaceLayout.TryPlace(
+            if (weatherMode)
+            {
+                var ready = WeatherSlotLayout.TryPlace(taskbarWidth, width, logical, out var slot);
+                var end = ready && slot.IsWidgets
+                    ? logical!.Where(b => b.IsWidgets && b.Start < 48 && b.End <= 250).Max(b => b.End)
+                    : 0;
+                var glassArea = new System.Drawing.Rectangle(visibleRect.Left, visibleRect.Top,
+                    (int)Math.Ceiling(end * pixelsPerDip), visibleRect.Height);
+                main!.SetWeatherSlot(true, ready, glassArea, pixelsPerDip, parent);
+                if (ready)
+                {
+                    clientLeft = slot.Start;
+                    width = slot.Length;
+                    clientTop = 0;
+                    height = taskbarHeight;
+                    ReportSpaceDiagnostic($"WeatherSlot={slot.IsWidgets} Left={clientLeft:F1} Width={width:F1} Height={height:F1} Scale={pixelsPerDip:F2}");
+                }
+                else ReportSpaceDiagnostic(logical is null ? "WeatherSlotAwaitingBounds" : "WeatherSlotNoSafeSpace");
+            }
+            else if (logical is not null && TaskbarFreeSpaceLayout.TryPlace(
                     taskbar.IsVertical ? taskbarHeight : taskbarWidth,
                     taskbar.IsVertical ? height : width,
                     taskbar.IsVertical ? clientTop : clientLeft,

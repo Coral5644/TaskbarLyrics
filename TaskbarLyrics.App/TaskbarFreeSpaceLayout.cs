@@ -2,6 +2,7 @@ namespace TaskbarLyrics.App;
 
 internal readonly record struct TaskbarInterval(double Start, double End)
 {
+    public bool IsWidgets { get; init; }
     public double Length => End - Start;
 }
 
@@ -82,7 +83,8 @@ internal static class TaskbarFreeSpaceLayout
             }
 
             var length = Math.Min(requestedLength, gapLength);
-            var candidateStart = Math.Clamp(preferredStart, start, end - length);
+            // At fractional DPI (e.g. 125%), end - (end - start) can round below start.
+            var candidateStart = Math.Clamp(preferredStart, start, Math.Max(start, end - length));
             var distanceComparison = found
                 ? CompareDistance(candidateStart, bestPlacement.Start, preferredStart, taskbarLength)
                 : -1;

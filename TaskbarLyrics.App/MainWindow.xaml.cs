@@ -131,8 +131,9 @@ public partial class MainWindow : Window, IDisposable
                 generation, phase, TaskbarPlacementService.GetTaskbarEdge(PlacementDisplay))), "lyrics region visibility"),
             (visible, interactive) =>
             {
-                RootBorder.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-                RootBorder.IsHitTestVisible = interactive;
+                _regionWantsSurface = visible;
+                _regionWantsInput = interactive;
+                RefreshWeatherSurface();
                 CoverHitSurface.Opacity = LyricsHitSurface.Opacity = interactive ? 1 : 0;
                 if (visible) UpdateLayout();
                 if (!interactive) CloseControlPanel();
@@ -189,6 +190,7 @@ public partial class MainWindow : Window, IDisposable
             _currentSettings.ControlPanelTriggerLyrics != snapshot.ControlPanelTriggerLyrics ||
             _compositionRoot.PlayerExtensions.VisibilityChanged(_currentSettings, snapshot);
         _currentSettings = snapshot;
+        RefreshWeatherSurface();
         _playerExtensions.Configure(snapshot);
         _backgroundSampler.Configure(snapshot.GetForegroundColorMode() == ForegroundColorMode.Background);
         _floatingPlacement.Configure(snapshot);
@@ -414,6 +416,7 @@ public partial class MainWindow : Window, IDisposable
         _floatingControls.ShowBackground = settings.ShowFloatingBackground;
         _floatingControls.Enabled = settings.UseFloatingWindow;
         if (!keepControlPanelOpen) SetFloatingControlSurface(false, false);
+        RefreshWeatherSurface();
     }
 
     private void ApplyHostLayout(LyricsLayoutMetrics metrics, bool resizeWindow = true)
@@ -685,6 +688,7 @@ public partial class MainWindow : Window, IDisposable
         _backgroundSampler.Configure(false);
         _floatingControls?.Dispose();
         _regionVisibility.Dispose();
+        _weatherGlass.Clear(this);
 
         if (_controlPanelWindow is not null)
         {
