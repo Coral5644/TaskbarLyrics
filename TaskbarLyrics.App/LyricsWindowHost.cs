@@ -304,11 +304,13 @@ internal sealed class LyricsWindowHost : IDisposable
                 Close();
             }
             else _ready.TrySetResult();
+            _dispatcher.UnhandledException += OnLyricsDispatcherException;
             Dispatcher.Run();
         }
         catch (Exception exception)
         {
-            Log.Error($"Lyrics window initialization failed: {exception}");
+            var stage = _ready.Task.IsCompletedSuccessfully ? "dispatcher" : "initialization";
+            Log.Error($"Lyrics window {stage} failed: {exception}");
             _ready.TrySetException(exception);
             if (_dispatcher is { HasShutdownStarted: false, HasShutdownFinished: false })
             {
@@ -318,12 +320,26 @@ internal sealed class LyricsWindowHost : IDisposable
         }
         finally
         {
+            if (_dispatcher is not null) _dispatcher.UnhandledException -= OnLyricsDispatcherException;
             _displayObserver?.Dispose();
             _displayObserver = null;
             if (_uiSettings is not null) _uiSettings.TextScaleFactorChanged -= OnTextScaleFactorChanged;
             _uiSettings = null;
             _stopped.TrySetResult();
         }
+    }
+
+    private void OnLyricsDispatcherException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        if (_disposed || _recreatingWindow || _window is not { } window ||
+            _dispatcher is not { HasShutdownStarted: false } ||
+            !BundledWpfFontService.TryUseSystemFontAfterFailure(e.Exception)) return;
+
+        // Unwind the failed WPF layout pass before rebuilding controls. Keep
+        // the dispatcher, user visibility preference and media session alive.
+        e.Handled = true;
+        Log.Warn("WPF lost its font file during layout. Recreating lyrics with the system font.");
+        OnLyricsWindowRecreateRequested(window, EventArgs.Empty);
     }
 
     private MainWindow CreateAndWireLyricsWindow()

@@ -70,6 +70,40 @@ public sealed class LyricsWindowHostShutdownTests
     }
 
     [Fact]
+    public async Task MissingGlyphFontRecreatesLyricsWithSystemFontAndKeepsDispatcherAlive()
+    {
+        using var composition = new AppCompositionRoot();
+        using var offsets = new TrackLyricOffsetStore();
+        using var host = new LyricsWindowHost(new AppSettings { UseFloatingWindow = true }, offsets,
+            composition, () => { }, () => { }, _ => { });
+        var dispatcher = GetHostField<Dispatcher>(host, "_dispatcher");
+        var initial = await dispatcher.InvokeAsync(() => GetHostField<MainWindow>(host, "_window"));
+        try
+        {
+            var missing = new Uri(System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"{Guid.NewGuid():N}.ttf"));
+            var error = await dispatcher.InvokeAsync(() =>
+            {
+                Assert.False(BundledWpfFontService.TryUseSystemFontAfterFailure(new System.IO.FileNotFoundException()));
+                return Record.Exception(() => { _ = new System.Windows.Media.GlyphTypeface(missing); });
+            });
+            Assert.NotNull(error);
+            Assert.IsType<System.IO.FileNotFoundException>(error);
+            // Use the same unhandled-dispatcher boundary as a render callback.
+            _ = dispatcher.BeginInvoke(new Action(() => System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw()));
+            var replacement = await WaitForReplacementAsync(host, dispatcher, initial);
+            await dispatcher.InvokeAsync(() =>
+            {
+                Assert.False(dispatcher.HasShutdownStarted);
+                Assert.False(replacement.IsVisible);
+                Assert.False(BundledWpfFontService.TryUseSystemFontAfterFailure(error));
+                using var panel = new LyricsControlPanelWindow(_ => { }, _ => { });
+                Assert.Equal(System.Windows.SystemFonts.MessageFontFamily, panel.FontFamily);
+            });
+        }
+        finally { await host.CloseAsync().WaitAsync(TimeSpan.FromSeconds(5)); }
+    }
+
+    [Fact]
     public async Task UnexpectedWindowClosureKeepsDispatcherAliveAndRecreatesHiddenWindow()
     {
         using var composition = new AppCompositionRoot();

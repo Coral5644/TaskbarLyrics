@@ -25,11 +25,11 @@ public sealed class BundledWpfFontServiceTests
             Assert.NotNull(family);
             Assert.Contains("Source Han Sans SC VF", family.Source, StringComparison.Ordinal);
 
-            var cachedTtf = Path.Combine(tempDir, "SourceHanSansSC-VF.ttf");
+            var cachedTtf = Assert.Single(Directory.GetFiles(tempDir, "SourceHanSansSC-VF.ttf", SearchOption.AllDirectories));
             Assert.True(File.Exists(cachedTtf));
             Assert.True(new FileInfo(cachedTtf).Length > 1_000_000);
 
-            var discovered = Fonts.GetFontFamilies(new Uri(tempDir + Path.DirectorySeparatorChar));
+            var discovered = Fonts.GetFontFamilies(new Uri(Path.GetDirectoryName(cachedTtf) + Path.DirectorySeparatorChar));
             var vfFamily = Assert.Single(discovered);
             var weights = vfFamily.GetTypefaces().Select(static tf => tf.Weight).ToHashSet();
             Assert.Contains(FontWeights.Normal, weights);
@@ -46,7 +46,7 @@ public sealed class BundledWpfFontServiceTests
     }
 
     [Fact]
-    public void ReusesValidCacheAndRefreshesWhenStampMismatches()
+    public void ReusesLiveFontAcrossBuildDirectoriesDespiteDifferentTimestamps()
     {
         var sourcePath = ResolveBundledWoff2Path();
         var tempDir = Path.Combine(Path.GetTempPath(), "TaskbarLyrics-font-cache-" + Guid.NewGuid().ToString("N"));
@@ -62,12 +62,14 @@ public sealed class BundledWpfFontServiceTests
             Assert.Equal(firstPath, secondPath);
             Assert.Equal(sentinelTime, File.GetLastWriteTimeUtc(firstPath));
 
-            var metaPath = Path.Combine(tempDir, "SourceHanSansSC-VF.ttf.meta");
-            File.WriteAllText(metaPath, "stale-stamp");
-
-            var refreshedPath = BundledWpfFontService.EnsureUnpackedTtf(sourcePath, tempDir);
-            Assert.Equal(firstPath, refreshedPath);
-            Assert.NotEqual(sentinelTime, File.GetLastWriteTimeUtc(firstPath));
+            var otherBuild = Path.Combine(tempDir, "second-build.woff2");
+            File.Copy(sourcePath, otherBuild);
+            File.SetLastWriteTimeUtc(otherBuild, sentinelTime);
+            using var held = File.Open(firstPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            Assert.Equal(firstPath, BundledWpfFontService.EnsureUnpackedTtf(otherBuild, tempDir));
+            Assert.Equal(sentinelTime, File.GetLastWriteTimeUtc(firstPath));
+            Assert.True(held.Length > 1_000_000);
+            Assert.False(File.Exists(Path.Combine(tempDir, "SourceHanSansSC-VF.ttf")));
         }
         finally
         {
@@ -76,6 +78,27 @@ public sealed class BundledWpfFontServiceTests
                 Directory.Delete(tempDir, recursive: true);
             }
         }
+    }
+
+    [Fact]
+    public async Task ConcurrentPublishDoesNotReplaceTheFontOrTouchTheLegacyCache()
+    {
+        var sourcePath = ResolveBundledWoff2Path();
+        var root = Directory.CreateTempSubdirectory("TaskbarLyrics-font-publish-");
+        try
+        {
+            var old = Path.Combine(root.FullName, "SourceHanSansSC-VF.ttf");
+            File.WriteAllText(old, "used by a legacy client");
+            var jobs = Enumerable.Range(0, 3).Select(_ => Task.Run(() =>
+                BundledWpfFontService.EnsureUnpackedTtf(sourcePath, root.FullName))).ToArray();
+            var paths = await Task.WhenAll(jobs);
+            var published = Assert.Single(paths.Distinct());
+            Assert.NotNull(published);
+            Assert.True(new FileInfo(published).Length > 1_000_000);
+            Assert.Equal("used by a legacy client", File.ReadAllText(old));
+            Assert.Empty(root.GetFiles("*.tmp", SearchOption.AllDirectories));
+        }
+        finally { root.Delete(recursive: true); }
     }
 
     [Fact]
@@ -91,7 +114,7 @@ public sealed class BundledWpfFontServiceTests
             File.WriteAllBytes(corruptPath, "not-a-valid-woff2-font-file"u8.ToArray());
 
             Assert.Null(BundledWpfFontService.EnsureFontFamilyCore(corruptPath, tempDir));
-            Assert.Empty(Directory.GetFiles(tempDir, "*.tmp"));
+            Assert.Empty(Directory.GetFiles(tempDir, "*.tmp", SearchOption.AllDirectories));
         }
         finally
         {

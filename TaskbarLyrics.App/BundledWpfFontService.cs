@@ -1,5 +1,6 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Media;
 using TaskbarLyrics.Core.Utilities;
@@ -11,7 +12,6 @@ internal static class BundledWpfFontService
 {
     private const string BundledWoff2FileName = "SourceHanSansSC-VF.ttf.woff2";
     private const string CachedTtfFileName = "SourceHanSansSC-VF.ttf";
-    private const string CachedMetaFileName = "SourceHanSansSC-VF.ttf.meta";
     private const string DefaultVariableFamilyName = "Source Han Sans SC VF";
     private const int DWriteFactoryTypeShared = 0;
     private const int DWriteContainerTypeWoff2 = 2;
@@ -24,7 +24,8 @@ internal static class BundledWpfFontService
     private static readonly Guid IidIDWriteFactory5 = new("958DB99A-BE2A-4F09-AF7D-65189803D1D3");
     private static readonly object SyncRoot = new();
     private static Task<FontFamily?>? _warmUpTask;
-    private static FontFamily? _resolvedFontFamily;
+    private static volatile FontFamily? _resolvedFontFamily;
+    [ThreadStatic] private static bool _systemFontsOnly;
 
     internal static FontFamily FallbackFontFamily { get; } =
         new($"{AppSettings.BundledFontFamily}, Segoe UI Variable, Segoe UI, Microsoft YaHei UI");
@@ -82,7 +83,13 @@ internal static class BundledWpfFontService
     {
         ArgumentNullException.ThrowIfNull(window);
 
-        if (TryGetReadyFontFamily() is { } ready)
+        if (_systemFontsOnly)
+        {
+            window.FontFamily = SystemFonts.MessageFontFamily;
+            return;
+        }
+
+        if (_resolvedFontFamily is { } ready)
         {
             window.FontFamily = ready;
             return;
@@ -119,7 +126,7 @@ internal static class BundledWpfFontService
 
             await window.Dispatcher.InvokeAsync(() =>
             {
-                if (!isClosed())
+                if (!isClosed() && !_systemFontsOnly)
                 {
                     window.FontFamily = fontFamily;
                 }
@@ -134,26 +141,21 @@ internal static class BundledWpfFontService
         }
     }
 
-    private static FontFamily? TryGetReadyFontFamily()
+    internal static bool TryUseSystemFontAfterFailure(Exception failure)
     {
-        if (_resolvedFontFamily is { } ready)
+        // Only handle a missing WPF font, once per UI thread. Unrelated I/O
+        // failures and a second fault must still follow normal error handling.
+        if (_systemFontsOnly) return false;
+        for (Exception? error = failure; error is not null; error = error.InnerException)
         {
-            return ready;
+            if (error is not (FileNotFoundException or DirectoryNotFoundException) ||
+                error.StackTrace is not { } stack) continue;
+            if (!stack.Contains("System.Windows.Media.GlyphTypeface.", StringComparison.Ordinal) &&
+                !stack.Contains("MS.Internal.Text.TextInterface.", StringComparison.Ordinal)) continue;
+            _systemFontsOnly = true;
+            return true;
         }
-
-        // Fast synchronous cache hit (< 1 ms) when a previous run already unpacked the matching WOFF2.
-        if (TryGetMatchingCacheDirectory(DefaultSourcePath, DefaultCacheDirectory, out var cacheDir) ||
-            TryGetMatchingCacheDirectory(DefaultSourcePath, TempFallbackCacheDirectory, out cacheDir))
-        {
-            var family = CreateFontFamilyFromCacheDirectory(cacheDir);
-            if (family is not null)
-            {
-                _resolvedFontFamily = family;
-                return family;
-            }
-        }
-
-        return null;
+        return false;
     }
 
     internal static FontFamily? EnsureFontFamilyCore(string sourceWoff2Path, string cacheDirectory)
@@ -166,15 +168,7 @@ internal static class BundledWpfFontService
                 return null;
             }
 
-            var family = CreateFontFamilyFromCacheDirectory(cacheDirectory);
-            if (family is not null &&
-                string.Equals(sourceWoff2Path, DefaultSourcePath, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(cacheDirectory, DefaultCacheDirectory, StringComparison.OrdinalIgnoreCase))
-            {
-                _resolvedFontFamily = family;
-            }
-
-            return family;
+            return CreateFontFamilyFromCacheDirectory(Path.GetDirectoryName(ttfPath)!);
         }
         catch (Exception ex)
         {
@@ -190,95 +184,40 @@ internal static class BundledWpfFontService
             return null;
         }
 
-        var sourceInfo = new FileInfo(sourceWoff2Path);
-        if (sourceInfo.Length == 0)
-        {
-            return null;
-        }
+        // DirectWrite can re-open a font long after the family is constructed.
+        // Separate builds and test runs must never replace a live font file.
+        // The hash and the decompressor consume the very same source snapshot.
+        var woff2Bytes = File.ReadAllBytes(sourceWoff2Path);
+        if (woff2Bytes.Length == 0) return null;
+        var version = Convert.ToHexString(SHA256.HashData(woff2Bytes));
+        var directory = Path.Combine(cacheDirectory, "v2", version);
+        var targetTtfPath = Path.Combine(directory, CachedTtfFileName);
+        if (File.Exists(targetTtfPath))
+            return new FileInfo(targetTtfPath).Length > 0 ? targetTtfPath : null;
 
-        var expectedStamp = BuildStamp(sourceInfo);
-        var targetTtfPath = Path.Combine(cacheDirectory, CachedTtfFileName);
-        var metaPath = Path.Combine(cacheDirectory, CachedMetaFileName);
-
-        if (IsCacheValid(targetTtfPath, metaPath, expectedStamp))
-        {
-            return targetTtfPath;
-        }
-
-        Directory.CreateDirectory(cacheDirectory);
-        var tempPath = Path.Combine(cacheDirectory, $"{CachedTtfFileName}.{Guid.NewGuid():N}.tmp");
+        Directory.CreateDirectory(directory);
+        var tempPath = Path.Combine(directory, $"{Guid.NewGuid():N}.tmp");
         try
         {
-            var woff2Bytes = File.ReadAllBytes(sourceWoff2Path);
-            if (!TryUnpackWoff2ToFile(woff2Bytes, tempPath))
+            if (!TryUnpackWoff2ToFile(woff2Bytes, tempPath)) return null;
+            try
             {
-                TryDeleteFile(tempPath);
-                return null;
+                File.Move(tempPath, targetTtfPath, overwrite: false);
             }
-
-            File.Move(tempPath, targetTtfPath, overwrite: true);
-            File.WriteAllText(metaPath, expectedStamp);
+            catch (IOException) when (File.Exists(targetTtfPath) &&
+                new FileInfo(targetTtfPath).Length == new FileInfo(tempPath).Length)
+            {
+                // Another process published the identical font first.
+            }
             return targetTtfPath;
         }
         catch (Exception ex)
         {
-            TryDeleteFile(tempPath);
             Log.Warn($"DirectWrite WOFF2 unpack failed: {ex.Message}");
             return null;
         }
+        finally { TryDeleteFile(tempPath); }
     }
-
-    private static bool TryGetMatchingCacheDirectory(string sourceWoff2Path, string cacheDirectory, out string matchedDirectory)
-    {
-        matchedDirectory = string.Empty;
-        try
-        {
-            if (!File.Exists(sourceWoff2Path))
-            {
-                return false;
-            }
-
-            var sourceInfo = new FileInfo(sourceWoff2Path);
-            if (sourceInfo.Length == 0)
-            {
-                return false;
-            }
-
-            var targetTtfPath = Path.Combine(cacheDirectory, CachedTtfFileName);
-            var metaPath = Path.Combine(cacheDirectory, CachedMetaFileName);
-            if (!IsCacheValid(targetTtfPath, metaPath, BuildStamp(sourceInfo)))
-            {
-                return false;
-            }
-
-            matchedDirectory = cacheDirectory;
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private static bool IsCacheValid(string targetTtfPath, string metaPath, string expectedStamp)
-    {
-        if (!File.Exists(targetTtfPath) || !File.Exists(metaPath))
-        {
-            return false;
-        }
-
-        var cachedInfo = new FileInfo(targetTtfPath);
-        if (cachedInfo.Length == 0)
-        {
-            return false;
-        }
-
-        var storedStamp = File.ReadAllText(metaPath).Trim();
-        return string.Equals(storedStamp, expectedStamp, StringComparison.Ordinal);
-    }
-
-    private static string BuildStamp(FileInfo sourceInfo)
-        => $"{sourceInfo.Length}:{sourceInfo.LastWriteTimeUtc.Ticks}";
 
     private static FontFamily? CreateFontFamilyFromCacheDirectory(string cacheDirectory)
     {
