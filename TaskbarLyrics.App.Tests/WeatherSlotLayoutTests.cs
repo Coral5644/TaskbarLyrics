@@ -5,7 +5,7 @@ namespace TaskbarLyrics.App.Tests;
 public class WeatherSlotLayoutTests
 {
     [Fact]
-    public void ControlPanelExitWorksWithoutSendingAnyPlayerCommands()
+    public void ControlPanelKeepsTranslationAndDismissAvailableWithoutPlayer()
     {
         Exception? failure = null;
         var thread = new Thread(() =>
@@ -16,10 +16,11 @@ public class WeatherSlotLayoutTests
                 using var panel = new LyricsControlPanelWindow(_ => controls++, _ => controls++);
                 panel.ExitRequested = () => exits++;
                 panel.ToggleTranslationRequested = () => toggles++;
-                var button = panel.ExitLyricsButton;
+                var button = panel.DismissPanelButton;
                 Assert.Equal(System.Windows.Visibility.Visible, panel.PlayerExtensions.Visibility);
                 Assert.Equal(System.Windows.Visibility.Visible, button.Visibility);
-                Assert.Contains("TaskbarLyrics", button.ToolTip.ToString(), StringComparison.Ordinal);
+                Assert.Equal(Text.T("UI_DismissPanelHint"), button.ToolTip);
+                Assert.Equal(Text.T("UI_DismissPanel"), System.Windows.Automation.AutomationProperties.GetName(button));
                 Assert.Equal(456, panel.Width);
                 Assert.Equal(124, panel.Height);
                 Assert.Equal(88, panel.PlayerExtensions.Width);
@@ -38,9 +39,7 @@ public class WeatherSlotLayoutTests
                 Assert.Equal(2, toggles);
                 panel.UpdateTrack(null, false, null, null, false, default);
                 Assert.Null(translation.Tag);
-                button.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-                button.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-                Assert.Equal(1, exits);
+                Assert.Equal(0, exits);
                 Assert.Equal(0, controls);
             }
             catch (Exception error) { failure = error; }

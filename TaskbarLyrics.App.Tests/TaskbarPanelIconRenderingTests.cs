@@ -1,5 +1,7 @@
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -11,6 +13,84 @@ namespace TaskbarLyrics.App.Tests;
 
 public sealed partial class FloatingPanelInputTests
 {
+    [Theory]
+    [InlineData("Netease", false)]
+    [InlineData("Netease", true)]
+    [InlineData("QQMusic", false)]
+    [InlineData("QQMusic", true)]
+    public void TaskbarPanelDismissCanRepeatAndOnlyExplicitMenuExitStopsLyrics(string source, bool rapidReopen)
+    {
+        RunSta(() =>
+        {
+            int exits = 0, controls = 0, hidden = 0;
+            using var panel = new LyricsControlPanelWindow(_ => controls++, _ => controls++)
+                { Left = -32000, Top = -32000, ShowActivated = false };
+            panel.UpdateTrack(ExtensionTrack(source), false, null, null, false, default);
+            var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            panel.ExitRequested = () =>
+            {
+                ++exits;
+                exited.TrySetResult();
+            };
+            panel.Hidden += (_, _) => hidden++;
+            var button = panel.DismissPanelButton;
+            var menu = button.ContextMenu;
+            var exit = Assert.IsType<MenuItem>(Assert.Single(menu.Items.Cast<object>()));
+            Assert.Equal(Text.T("UI_ExitTaskbarLyrics"), exit.Header);
+            for (int i = 1; i <= 2; ++i)
+            {
+                panel.Show();
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                PumpMessages(TimeSpan.FromMilliseconds(400));
+                Assert.False(panel.IsVisible);
+                Assert.Equal(i, hidden);
+                Assert.Equal(0, exits);
+                Assert.Equal(0, controls);
+            }
+            panel.Show();
+            menu.PlacementTarget = button;
+            try
+            {
+                menu.IsOpen = true;
+                PumpMessages();
+                Assert.True(menu.IsOpen);
+                Assert.True(exit.ActualWidth > 0);
+                Assert.Equal(menu.Foreground, exit.Foreground);
+                Assert.Equal(menu.Foreground, panel.ExitMenuIcon.Stroke);
+                Assert.True(panel.ExitMenuIcon.ActualWidth > 0);
+                menu.IsOpen = false;
+                if (!rapidReopen) PumpMessages(TimeSpan.FromMilliseconds(300));
+                Assert.True(panel.IsVisible);
+                Assert.Equal(0, exits);
+                menu.IsOpen = true;
+                if (rapidReopen)
+                {
+                    exit.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    exit.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                }
+                else
+                {
+                    PumpMessages();
+                    var peer = new MenuItemAutomationPeer(exit);
+                    Assert.IsAssignableFrom<IInvokeProvider>(peer.GetPattern(PatternInterface.Invoke)).Invoke();
+                }
+                CompleteStartupPanel(exited.Task);
+                Assert.False(menu.IsOpen);
+                Assert.False(panel.IsVisible);
+                Assert.False(menu.IsLoaded);
+                Assert.Equal(1, exits);
+                Assert.Equal(0, controls);
+            }
+            finally
+            {
+                // Finish native popup cleanup before the test's STA is torn down, even on assertion failure.
+                menu.IsOpen = false;
+                PumpMessages(TimeSpan.FromMilliseconds(250));
+            }
+        });
+    }
+
     [Theory]
     [InlineData("Netease", 1.0)]
     [InlineData("Netease", 1.5)]
@@ -49,7 +129,7 @@ public sealed partial class FloatingPanelInputTests
             bitmap.Render(panel.VisualRoot);
             var pixels = ReadIconPixels(bitmap);
             foreach (var button in new[] { panel.OpenPlayerButton, panel.FavoriteStatus, panel.PlaybackOrderButton,
-                panel.TranslationButton, panel.OpenPlayerSettingsButton, panel.ExitLyricsButton })
+                panel.TranslationButton, panel.OpenPlayerSettingsButton, panel.DismissPanelButton })
             {
                 Assert.Equal(Visibility.Visible, button.Visibility);
                 Assert.Equal(34, button.ActualWidth);
@@ -90,7 +170,7 @@ public sealed partial class FloatingPanelInputTests
             panel.UpdateTrack(track, true, null, null, false, default);
             Assert.Equal(1, panel.PlayerActionGrid.Rows);
             Assert.Equal(Visibility.Visible, panel.TranslationButton.Visibility);
-            Assert.Equal(Visibility.Visible, panel.ExitLyricsButton.Visibility);
+            Assert.Equal(Visibility.Visible, panel.DismissPanelButton.Visibility);
             Assert.Equal(48, actions.Height);
             var originalWidth = panel.Width;
             var root = (FrameworkElement)panel.FindName("VisualRoot");
@@ -119,27 +199,27 @@ public sealed partial class FloatingPanelInputTests
             var order = Bounds(lastAction);
             var translation = Bounds(panel.TranslationButton);
             var settings = Bounds(settingsButton);
-            var exit = Bounds(panel.ExitLyricsButton);
+            var dismiss = Bounds(panel.DismissPanelButton);
             Assert.Equal(first.Y, favorite.Y);
             Assert.Equal(order.Y, translation.Y);
-            Assert.Equal(settings.Y, exit.Y);
+            Assert.Equal(settings.Y, dismiss.Y);
             Assert.Equal(first.X, order.X);
             Assert.Equal(order.X, settings.X);
             Assert.Equal(favorite.X, translation.X);
-            Assert.Equal(translation.X, exit.X);
+            Assert.Equal(translation.X, dismiss.X);
             Assert.True(favorite.Left - first.Right >= 4);
             Assert.True(order.Top - first.Bottom >= 4);
             Assert.Equal(order.Top - first.Top, settings.Top - order.Top, precision: 6);
             Assert.Equal(order.Top - first.Top, favorite.Left - first.Left, precision: 6);
-            foreach (var bounds in new[] { first, favorite, order, translation, settings, exit })
+            foreach (var bounds in new[] { first, favorite, order, translation, settings, dismiss })
                 Assert.Equal(new System.Windows.Size(34, 34), bounds.Size);
-            Assert.True(exit.Bottom <= actions.ActualHeight - 6);
+            Assert.True(dismiss.Bottom <= actions.ActualHeight - 6);
             Rect Bounds(Button button) => new(button.TranslatePoint(new System.Windows.Point(), actions), button.RenderSize);
 
             panel.UpdatePlayerExtensions(ExtensionContext(track with { SourceApp = "Spotify" }));
             Assert.Equal(1, panel.PlayerActionGrid.Rows);
             Assert.Equal(Visibility.Visible, panel.TranslationButton.Visibility);
-            Assert.Equal(Visibility.Visible, panel.ExitLyricsButton.Visibility);
+            Assert.Equal(Visibility.Visible, panel.DismissPanelButton.Visibility);
             Assert.Equal(originalWidth, panel.Width);
 
             void Layout()
@@ -156,7 +236,7 @@ public sealed partial class FloatingPanelInputTests
     }
 
     [Fact]
-    public void TaskbarActionGridRendersExitOnRightWhenOneControlIsHidden()
+    public void TaskbarActionGridRendersDismissOnRightWhenOneControlIsHidden()
     {
         RunSta(() =>
         {
@@ -167,14 +247,14 @@ public sealed partial class FloatingPanelInputTests
             panel.VisualRoot.Measure(size);
             panel.VisualRoot.Arrange(new Rect(size));
             panel.VisualRoot.UpdateLayout();
-            var exit = panel.ExitLyricsButton.TranslatePoint(default, panel.PlayerExtensions);
+            var dismiss = panel.DismissPanelButton.TranslatePoint(default, panel.PlayerExtensions);
             var settings = panel.OpenPlayerSettingsButton.TranslatePoint(default, panel.PlayerExtensions);
             Assert.Equal(3, panel.PlayerActionGrid.Rows);
             Assert.Equal(1, panel.PlayerActionGrid.FirstColumn);
             Assert.Equal(Visibility.Collapsed, panel.OpenPlayerButton.Visibility);
-            Assert.Equal(settings.Y, exit.Y, precision: 6);
-            Assert.True(exit.X > settings.X);
-            Assert.True(exit.Y + panel.ExitLyricsButton.ActualHeight <= panel.PlayerExtensions.ActualHeight);
+            Assert.Equal(settings.Y, dismiss.Y, precision: 6);
+            Assert.True(dismiss.X > settings.X);
+            Assert.True(dismiss.Y + panel.DismissPanelButton.ActualHeight <= panel.PlayerExtensions.ActualHeight);
         });
     }
 
@@ -851,7 +931,7 @@ public sealed partial class FloatingPanelInputTests
     }
 
     [Fact]
-    public void NetEaseActionsCanBeHiddenIndependentlyAndAllOffKeepsTranslationAndExit()
+    public void NetEaseActionsCanBeHiddenIndependentlyAndAllOffKeepsTranslationAndDismiss()
     {
         RunSta(() =>
         {
@@ -871,7 +951,7 @@ public sealed partial class FloatingPanelInputTests
             Assert.Equal(1, panel.PlayerActionGrid.Rows);
             Assert.Equal(48, panel.PlayerExtensions.Height);
             Assert.Equal(Visibility.Visible, panel.TranslationButton.Visibility);
-            Assert.Equal(Visibility.Visible, panel.ExitLyricsButton.Visibility);
+            Assert.Equal(Visibility.Visible, panel.DismissPanelButton.Visibility);
 
             settings.NeteaseOpenPlayerEnabled = true;
             panel.ConfigurePlayerExtensions(settings);

@@ -33,13 +33,30 @@ public partial class LyricsControlPanelWindow
         AutomationProperties.SetName(TranslationButton, action);
     }
 
+    private void OnDismissPanel(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (CanInteract) HidePanel();
+    }
+
     private void OnExitLyrics(object sender, RoutedEventArgs e)
     {
-        if (_disposed || IsOpening || IsClosing || ExitRequested is not { } exit) return;
         e.Handled = true;
+        if (!CanInteract || ExitRequested is not { } exit) return;
         ExitRequested = null;
+        // WPF may still be animating the popup after IsOpen becomes false.
+        // Keep the lyrics dispatcher alive until the popup has detached.
+        var menu = DismissPanelButton.ContextMenu;
+        var waitForPopup = menu.IsLoaded;
+        if (waitForPopup) menu.Unloaded += AfterMenuUnloaded;
         HidePanel(immediate: true);
-        exit();
+        if (!waitForPopup) exit();
+
+        void AfterMenuUnloaded(object sender, RoutedEventArgs args)
+        {
+            menu.Unloaded -= AfterMenuUnloaded;
+            exit();
+        }
     }
 
     private void OnOpenPlayerSettings(object sender, RoutedEventArgs e)
@@ -56,8 +73,7 @@ public partial class LyricsControlPanelWindow
     {
         var state = _extensions.State;
         PlayerExtensionPanelRenderer.ApplyVisibility(state, OpenPlayerButton, PlaybackOrderButton, FavoriteStatus);
-        // Translation and Exit belong to the lyrics app. Keep both available
-        // even without a player, and always park Exit in the lower-right cell.
+        // Keep translation and panel dismissal available even without a player.
         OpenPlayerSettingsButton.Visibility = state.IsVisible ? Visibility.Visible : Visibility.Collapsed;
         var count = PlayerActionGrid.Children.OfType<System.Windows.Controls.Button>()
             .Count(button => button.Visibility == Visibility.Visible);

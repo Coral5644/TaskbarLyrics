@@ -29,11 +29,12 @@ public partial class App : System.Windows.Application, IDisposable
     private SpectrumTuningSettings _spectrumTuningSettings = SpectrumTuningSettings.CreateDefault();
     private int _isDisposed;
     private Stopwatch? _shutdownStopwatch;
+    private string _exitSource = "Unspecified";
 
     public AppSettings Settings { get; private set; } = new();
 
     internal AppUpdateService? Updates => _compositionRoot?.Updates;
-    internal Task ExitForUpdateAsync() => ExitApplicationAsync();
+    internal Task ExitForUpdateAsync() => ExitApplicationAsync("Update");
     public bool IsExiting { get; private set; }
     public bool UserWantsLyricsVisible { get; private set; }
 
@@ -134,7 +135,7 @@ public partial class App : System.Windows.Application, IDisposable
             OpenSettingsWindow,
             OpenSmtcTimelineMonitorWindow,
             OpenSpectrumTuningWindow,
-            ExitApplication,
+            () => ExitApplication("Tray"),
             SetDisplayMode,
             () => Settings.UseFloatingWindow);
         StartActivationServer();
@@ -161,7 +162,13 @@ public partial class App : System.Windows.Application, IDisposable
             _trayService?.ShowNotification("TaskbarLyrics", Text.Format("Update_Installed", UpdateChecker.GetCurrentVersion()),
                 onClick: () => OpenSettingsWindow("about", focusCurrentTrack: false));
         else
-            await ExitApplicationAsync();
+            await ExitApplicationAsync("UpdateConfirmationFailed");
+    }
+
+    protected override void OnSessionEnding(System.Windows.SessionEndingCancelEventArgs e)
+    {
+        base.OnSessionEnding(e);
+        if (!e.Cancel && !IsExiting) _exitSource = e.ReasonSessionEnding.ToString();
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -170,7 +177,7 @@ public partial class App : System.Windows.Application, IDisposable
         Dispose();
         base.OnExit(e);
         LogShutdownStage("OnExit.End");
-        Log.Diagnostic("SHUTDOWN", $"Stage='Completed' ElapsedMs={_shutdownStopwatch!.ElapsedMilliseconds}");
+        Log.Diagnostic("SHUTDOWN", $"Stage='Completed' ElapsedMs={_shutdownStopwatch!.ElapsedMilliseconds} Source='{_exitSource}' ExitCode={e.ApplicationExitCode}");
     }
 
     public void Dispose()
@@ -758,12 +765,14 @@ public partial class App : System.Windows.Application, IDisposable
     internal void ReportQueueAction(string message) =>
         _trayService?.ShowNotification(Text.T("UI_QueueTitle"), message);
 
-    internal void ExitApplication()
+    internal void ExitFromPanel() => ExitApplication("PanelMenu");
+
+    private void ExitApplication(string source)
     {
-        TaskObserver.Observe(ExitApplicationAsync(), "application shutdown");
+        TaskObserver.Observe(ExitApplicationAsync(source), "application shutdown");
     }
 
-    private async Task ExitApplicationAsync()
+    private async Task ExitApplicationAsync(string source)
     {
         if (IsExiting)
         {
@@ -771,7 +780,9 @@ public partial class App : System.Windows.Application, IDisposable
         }
 
         IsExiting = true;
+        _exitSource = source;
         LogShutdownStage("ExitRequested");
+        Log.Diagnostic("SHUTDOWN", $"Stage='ExitRequested' Source='{_exitSource}'");
         Log.Debug($"[SHUTDOWN] Floating={Settings.UseFloatingWindow} SettingsVisible={_settingsWindow?.IsVisible == true}");
         if (_mediaHotkeyService is not null)
         {

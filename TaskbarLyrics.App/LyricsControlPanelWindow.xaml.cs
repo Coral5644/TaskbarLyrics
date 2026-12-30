@@ -62,6 +62,7 @@ public partial class LyricsControlPanelWindow : Window, IDisposable
     internal bool IsOpening { get; private set; }
     internal bool IsClosing { get; private set; }
     private bool CanInteract => IsVisible && !IsOpening && !IsClosing && !_disposed;
+    private bool HasOpenMenu => _songMenu?.IsOpen == true || DismissPanelButton.ContextMenu.IsOpen;
     internal event EventHandler? Hiding;
     internal event EventHandler? Hidden;
 
@@ -208,7 +209,7 @@ public partial class LyricsControlPanelWindow : Window, IDisposable
 
     private void OnHoverTick(object? sender, EventArgs e)
     {
-        if (_songMenu?.IsOpen == true) { _hoverLeftAt = null; return; }
+        if (HasOpenMenu) { _hoverLeftAt = null; return; }
         if (_hoverSource is not { IsVisible: true } source) { HidePanel(immediate: true); return; }
         if (!GetCursorPos(out var cursor)) return;
         var point = new Point(cursor.X, cursor.Y);
@@ -444,6 +445,7 @@ public partial class LyricsControlPanelWindow : Window, IDisposable
 
     internal void HidePanel(bool immediate = false)
     {
+        DismissPanelButton.ContextMenu.IsOpen = false;
         StopQueue();
         _hoverTimer.Stop(); _hoverSource = null; _hoverLeftAt = null;
         if (IsClosing && !immediate) return;
@@ -492,11 +494,11 @@ public partial class LyricsControlPanelWindow : Window, IDisposable
     private void OnPanelVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e) => _extensions.SetVisible(IsVisible);
     private void OnDeactivated(object? sender, EventArgs e)
     {
-        if (_canDismissOnDeactivate && _songMenu?.IsOpen != true) HidePanel();
+        if (_canDismissOnDeactivate && !HasOpenMenu) HidePanel();
     }
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (!CanInteract) return;
+        if (!CanInteract || HasOpenMenu) return;
         if (HandleQueueKey(e)) { e.Handled = true; return; }
         if (e.Key == Key.Escape && SearchBox.Visibility == Visibility.Visible)
         {
@@ -526,6 +528,8 @@ public partial class LyricsControlPanelWindow : Window, IDisposable
         Resources["PanelLine"] = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : new SolidColorBrush(light ? Color.FromRgb(186, 188, 192) : Color.FromRgb(98, 101, 106));
         Resources["PanelButton"] = SystemParameters.HighContrast ? SystemColors.HighlightBrush : new SolidColorBrush(light ? Color.FromRgb(41, 45, 52) : Color.FromRgb(238, 241, 245));
         Resources["PanelButtonText"] = SystemParameters.HighContrast ? SystemColors.HighlightTextBrush : new SolidColorBrush(light ? Colors.White : Color.FromRgb(32, 33, 36));
+        ApplyPanelMenuTheme(DismissPanelButton.ContextMenu);
+        ExitMenuIcon.Stroke = DismissPanelButton.ContextMenu.Foreground;
         PaintOpenApp();
         PaintPlaybackOrder();
         PaintFavorite();
@@ -601,6 +605,7 @@ public partial class LyricsControlPanelWindow : Window, IDisposable
     protected override void OnClosed(EventArgs e)
     {
         _disposed = true; ++_showVersion;
+        DismissPanelButton.ContextMenu.IsOpen = false;
         _playRequest?.Cancel();
         _queueEdit?.Cancel();
         StopQueue();

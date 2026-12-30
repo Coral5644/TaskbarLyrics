@@ -212,7 +212,7 @@ public sealed partial class FloatingPanelInputTests
                     foreach (var label in new[] {panel.QueueNumberHeading,panel.QueueSongHeading,panel.QueueArtistHeading,panel.QueueTimeHeading})
                         Assert.True(queueBounds.Contains(Bounds(label)) && label.ActualHeight > 10 && !string.IsNullOrEmpty(label.Text), state);
                     foreach (var button in new[] {panel.OpenPlayerButton, panel.FavoriteStatus, panel.PlaybackOrderButton,
-                        panel.TranslationButton, panel.OpenPlayerSettingsButton, panel.ExitLyricsButton})
+                        panel.TranslationButton, panel.OpenPlayerSettingsButton, panel.DismissPanelButton})
                         Assert.True(tools.Contains(Bounds(button)) && button.ActualWidth > 28, state);
                     foreach (var button in new[] {panel.SearchQueue,panel.LocateQueue,panel.ExpandQueue})
                         Assert.True(queueBounds.Contains(Bounds(button)),state);

@@ -552,7 +552,7 @@ public partial class MainWindow : Window, IDisposable
         panel.ExitRequested = () =>
         {
             if (System.Windows.Application.Current is App app)
-                app.Dispatcher.BeginInvoke(new Action(app.ExitApplication));
+                app.Dispatcher.BeginInvoke(new Action(app.ExitFromPanel));
         };
         panel.OpenPlayerSettings = _openPlayerSettings;
         panel.ToggleTranslationRequested = _toggleTranslation;

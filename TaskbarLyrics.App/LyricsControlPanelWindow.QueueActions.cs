@@ -77,23 +77,29 @@ public partial class LyricsControlPanelWindow
         menu.IsOpen = true;
     }
 
-    internal ContextMenu BuildQueueMenu(QueueSong song, PlaybackQueue queue)
+    private void ApplyPanelMenuTheme(ContextMenu menu)
     {
         var light = NativeWindowTheme.IsLight;
+        menu.Foreground = (Brush)FindResource("PanelForeground");
+        menu.Background = SystemParameters.HighContrast ? System.Windows.SystemColors.WindowBrush :
+            new SolidColorBrush(light ? Color.FromRgb(249,249,250) : Color.FromRgb(44,45,49));
+        menu.BorderBrush = (Brush)FindResource("PanelActionHover");
+        menu.Resources["PanelActionHover"] = menu.BorderBrush;
+    }
+
+    internal ContextMenu BuildQueueMenu(QueueSong song, PlaybackQueue queue)
+    {
         var menu = new ContextMenu
         {
             MinWidth = 182, MaxWidth = 320, FontSize = 13, Padding = new Thickness(5),
-            Template = (ControlTemplate)FindResource("QueuePopup"),
-            Foreground = (Brush)FindResource("PanelForeground"),
-            Background = new SolidColorBrush(light ? Color.FromRgb(249,249,250) : Color.FromRgb(44,45,49)),
-            BorderBrush = (Brush)FindResource("PanelActionHover"), BorderThickness = new Thickness(1)
+            Template = (ControlTemplate)FindResource("PanelPopup"), BorderThickness = new Thickness(1)
         };
-        menu.Resources["PanelActionHover"] = FindResource("PanelActionHover");
+        ApplyPanelMenuTheme(menu);
         void Add(string label, string icon, Action action, string? hint = null, bool enabled = true)
         {
             var option = new MenuItem
             {
-                Header = Text.T(label), Foreground = menu.Foreground, Style = (Style)FindResource("QueueMenuItem"),
+                Header = Text.T(label), Foreground = menu.Foreground, Style = (Style)FindResource("PanelMenuItem"),
                 IsEnabled = enabled,
                 ToolTip = hint is null ? null : Text.T(hint),
                 Icon = new System.Windows.Shapes.Path
